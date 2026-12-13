@@ -164,6 +164,13 @@ Formats : float32 brut sans en-tête ; les formes et les coordonnées sont dans
 Décompression : `python3 analysis/compress_io.py compressed --out reconstructed --nodes snapshots`
 écrit des snapshots float32 au format de `--snapshots`.
 
+Erreur et effet sur les conclusions du TP2 (le run doit aussi avoir `--snapshots`, même intervalle) :
+
+```sh
+python3 analysis/compress_error.py --snap-dir snapshots --compressed c_f16 c_q8 c_q16 --out compress_error
+python3 analysis/compress_tp2.py   --snap-dir snapshots --bits 4 8 12 16 --out compress_tp2
+```
+
 ### Mesures
 
 | Option | Effet |
