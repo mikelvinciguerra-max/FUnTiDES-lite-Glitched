@@ -154,6 +154,7 @@ SEMproxy::SEMproxy(const SemProxyOptions& opt)
     c.mode = opt.compress;
     c.bounds = opt.compress_bounds;
     c.folder = opt.compress_folder;
+    c.rle = opt.compress_rle;
     c.interval = opt.compress_interval > 0 ? opt.compress_interval : opt.snap_interval;
     compressor_ = std::make_unique<compress::SnapshotCompressor>(
         c, m_mesh->getNumberOfNodes(), dt_);
@@ -708,7 +709,7 @@ void SEMproxy::writeMetrics()
   const double tAnalysis = slice_extract_seconds_ +
                            statistics_compute_seconds_ +
                            (tInsitu - insitu_sismo_s_) + t_speed_s_ +
-                           (cz ? cz->t_quant_s_ : 0.0);
+                           (cz ? cz->t_quant_s_ + cz->t_rle_s_ : 0.0);
   // what no timer covers: progress prints, loop overhead, untimed diagnostics
   const double tOther =
       t_run_s_ - t_compute_s_ - t_receivers_s_ - tIo - tCopies - tAnalysis;
@@ -843,6 +844,7 @@ void SEMproxy::writeMetrics()
   m.addNum("t_compress_copy_s", cz ? cz->t_copy_s_ : 0.0);
   m.addNum("t_compress_quant_s", cz ? cz->t_quant_s_ : 0.0);
   m.addNum("t_compress_write_s", cz ? cz->t_write_s_ : 0.0);
+  m.addNum("t_compress_rle_s", cz ? cz->t_rle_s_ : 0.0);
   m.addInt("insitu_bus_field_bytes", static_cast<long long>(insitu_copy_bytes_));
   m.addInt("insitu_bus_result_bytes", static_cast<long long>(insitu_result_bytes_));
   m.addInt("insitu_pod_basis_bytes",

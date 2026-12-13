@@ -160,6 +160,7 @@ Formats : float32 brut sans en-tête ; les formes et les coordonnées sont dans
 | `--compress-bounds snapshot\|global` | bornes de quantification : min/max de chaque snapshot, ou min/max courant de tout le run |
 | `--compress-interval N` | itérations entre deux snapshots compressés (0 = `--snap-interval`) |
 | `--compress-folder D` | dossier de sortie (défaut `compressed`) |
+| `--compress-rle` | encodage RLE (sans perte) des codes avant l'écriture : fichiers `.rle` |
 
 Décompression : `python3 analysis/compress_io.py compressed --out reconstructed --nodes snapshots`
 écrit des snapshots float32 au format de `--snapshots`.
@@ -169,6 +170,7 @@ Erreur et effet sur les conclusions du TP2 (le run doit aussi avoir `--snapshots
 ```sh
 python3 analysis/compress_error.py --snap-dir snapshots --compressed c_f16 c_q8 c_q16 --out compress_error
 python3 analysis/compress_tp2.py   --snap-dir snapshots --bits 4 8 12 16 --out compress_tp2
+python3 analysis/compress_ratio.py c_q8_rle c_q16_rle --out compress_ratio   # taux RLE au cours du temps
 ```
 
 ### Mesures
@@ -208,7 +210,8 @@ dans le JSON qui accompagne chaque dossier.
 | `insitu/insitu_kmeans_labels.bin`, `insitu_kmeans.json` | `--insitu-kmeans` | int8 / JSON | (nœuds,) | classe de chaque nœud ; `k`, `sizes`, `centroids`, `features`, `inertia` |
 | `compressed/snapshot_<it:05d>.<mode>` | `--compress` | octets bruts | (nœuds,) | f16 : binary16 ; q8 : uint8 ; q16 : uint16 |
 | `compressed/compress_snapshots.csv` | `--compress` | CSV | 1 ligne par snapshot | `iteration,time_s,min,max,lo,hi,stored_bytes,t_copy_s,t_quant_s,t_write_s` |
-| `compressed/compress_meta.json` | `--compress` | JSON | | `mode`, `bits`, `bounds`, `n_nodes`, `interval`, `dt` |
+| `compressed/snapshot_<it:05d>.<mode>.rle` | `--compress-rle` | octets | runs | code (1 octet en q8, 2 sinon) puis longueur (uint16) ; colonnes `packed_bytes,runs,t_rle_s` ajoutées au CSV |
+| `compressed/compress_meta.json` | `--compress` | JSON | | `mode`, `bits`, `bounds`, `rle`, `n_nodes`, `interval`, `dt` |
 | `insitu/insitu_variance_compare.csv` | `--insitu-var-compare` | CSV | 1 ligne par analyse et décalage | variances naïve / Welford / Welford + Chan, erreurs et temps |
 | `--metrics-file` | | JSON | | temps (`t_compute_s`, `t_io_s`, `t_snapshots_s`…), volumes (`*_bytes`), paramètres du run, `label` |
 

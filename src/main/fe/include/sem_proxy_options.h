@@ -62,6 +62,7 @@ class SemProxyOptions
   std::string compress_bounds = "snapshot";  // snapshot | global
   int compress_interval = 0;                 // 0 = --snap-interval
   std::string compress_folder = "compressed";
+  bool compress_rle = false;                 // lossless RLE after quantization
 
   std::string metrics_file = ""; 
   std::string metrics_csv = "";  
@@ -222,6 +223,8 @@ class SemProxyOptions
         cxxopts::value<int>(o.compress_interval))(
         "compress-folder", "Output folder of the compressed snapshots",
         cxxopts::value<std::string>(o.compress_folder))(
+        "compress-rle", "Run-length encode the quantized codes (lossless) before writing",
+        cxxopts::value<bool>(o.compress_rle))(
         "insitu-modes", "Also write the POD modes (insitu_pod_modes.bin)",
         cxxopts::value<bool>(o.insitu_modes))(
         "insitu-sismo-svd",

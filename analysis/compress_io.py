@@ -2,6 +2,7 @@
 """Lecture et décompression des snapshots écrits par --compress (insitu_compress.h).
 
 Inverse de la quantification :
+    RLE     : runs (code, longueur) -> codes, si --compress-rle
     f16     : demi-précision IEEE 754 -> float32 (exact)
     q8, q16 : x' = lo + q * (hi - lo) / (2^bits - 1), avec lo, hi du snapshot
               (colonnes lo, hi de compress_snapshots.csv)
@@ -47,9 +48,25 @@ def decode(raw, mode, n, lo, hi):
     return np.float32(lo) + q.astype(np.float32) * step
 
 
+def rle_decode(raw, n, width):
+    """Runs (code sur `width` octets, longueur sur 2 octets) -> codes empaquetés."""
+    runs = np.frombuffer(raw, dtype=np.uint8).reshape(-1, width + 2)
+    codes = runs[:, 0].astype(np.uint32)
+    if width == 2:
+        codes |= runs[:, 1].astype(np.uint32) << 8
+    lengths = runs[:, width].astype(np.int64) | (runs[:, width + 1].astype(np.int64) << 8)
+    full = np.repeat(codes, lengths)[:n]
+    return full.astype(np.uint8 if width == 1 else "<u2").tobytes()
+
+
 def read_raw(folder, it, meta):
-    with open(os.path.join(folder, f"snapshot_{it:05d}.{meta['mode']}"), "rb") as f:
-        return f.read()
+    """Octets empaquetés du snapshot `it` (après décodage RLE si --compress-rle)."""
+    rle = meta.get("rle", False)
+    with open(os.path.join(folder, f"snapshot_{it:05d}.{meta['mode']}" + (".rle" if rle else "")), "rb") as f:
+        raw = f.read()
+    if rle:
+        raw = rle_decode(raw, int(meta["n_nodes"]), 1 if meta["mode"] == "q8" else 2)
+    return raw
 
 
 def iter_snapshots(folder):

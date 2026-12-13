@@ -20,6 +20,12 @@
  *   compress_snapshots.csv          one line per snapshot (bounds, size, times)
  *   compress_meta.json              mode, bits, bounds mode
  * Python reader / inverse: analysis/compress_io.py.
+ *
+ * Lossless pass (--compress-rle): Run-Length Encoding of the codes. Each run of
+ * equal codes becomes (code, length): code on 1 byte (q8) or 2 bytes (f16,
+ * q16), length on 2 bytes (uint16, runs longer than 65535 are split). File
+ * snapshot_<it:05d>.<mode>.rle. RLE only pays off where equal codes follow each
+ * other: in the regions the wave has not reached yet.
  */
 
 #include <algorithm>
@@ -121,6 +127,7 @@ struct Options
   std::string bounds = "snapshot";  // snapshot | global
   std::string folder = "compressed";
   int interval = 10;
+  bool rle = false;  // --compress-rle
 };
 
 class SnapshotCompressor
@@ -132,7 +139,8 @@ class SnapshotCompressor
         folder_(opt.folder),
         interval_(opt.interval),
         n_(static_cast<size_t>(nbNodes)),
-        dt_(dt)
+        dt_(dt),
+        rle_(opt.rle)
   {
     if (opt.bounds != "snapshot" && opt.bounds != "global")
       throw std::runtime_error("--compress-bounds must be snapshot or global");
@@ -141,7 +149,9 @@ class SnapshotCompressor
     bytes_.resize(n_ * modeBits(mode_) / 8);
     csv_.open(folder_ + "/compress_snapshots.csv");
     if (!csv_) throw std::runtime_error("Cannot write " + folder_ + "/compress_snapshots.csv");
-    csv_ << "iteration,time_s,min,max,lo,hi,stored_bytes,t_copy_s,t_quant_s,t_write_s\n";
+    csv_ << "iteration,time_s,min,max,lo,hi,stored_bytes,t_copy_s,t_quant_s,t_write_s";
+    if (rle_) csv_ << ",packed_bytes,runs,t_rle_s";
+    csv_ << "\n";
   }
 
   int interval() const { return interval_; }
@@ -177,27 +187,42 @@ class SnapshotCompressor
     encode(b);
     const double tQuant = sec(t0);
 
-    // 3. write the file
+    // 3. optional lossless pass: RLE of the codes
+    const std::vector<uint8_t>* out = &bytes_;
+    size_t runs = 0;
+    double tRle = 0;
+    if (rle_)
+    {
+      t0 = clock::now();
+      runs = rleEncode();
+      tRle = sec(t0);
+      out = &rle_bytes_;
+    }
+
+    // 4. write the file
     t0 = clock::now();
     std::ostringstream name;
     name << folder_ << "/snapshot_" << std::setfill('0') << std::setw(5) << iteration
-         << "." << modeName(mode_);
+         << "." << modeName(mode_) << (rle_ ? ".rle" : "");
     std::ofstream f(name.str(), std::ios::binary);
     if (!f) throw std::runtime_error("Cannot write " + name.str());
-    f.write(reinterpret_cast<const char*>(bytes_.data()),
-            static_cast<std::streamsize>(bytes_.size()));
+    f.write(reinterpret_cast<const char*>(out->data()),
+            static_cast<std::streamsize>(out->size()));
     f.close();
     const double tWrite = sec(t0);
 
     files_++;
     raw_bytes_ += n_ * sizeof(float);
-    stored_bytes_ += bytes_.size();
+    stored_bytes_ += out->size();
+    t_rle_s_ += tRle;
     t_copy_s_ += tCopy;
     t_quant_s_ += tQuant;
     t_write_s_ += tWrite;
     csv_ << iteration << "," << iteration * dt_ << "," << std::setprecision(9) << snap.lo
-         << "," << snap.hi << "," << b.lo << "," << b.hi << "," << bytes_.size() << ","
-         << tCopy << "," << tQuant << "," << tWrite << "\n";
+         << "," << snap.hi << "," << b.lo << "," << b.hi << "," << out->size() << ","
+         << tCopy << "," << tQuant << "," << tWrite;
+    if (rle_) csv_ << "," << bytes_.size() << "," << runs << "," << tRle;
+    csv_ << "\n";
   }
 
   // Writes compress_meta.json and prints a summary
@@ -213,7 +238,9 @@ class SnapshotCompressor
       << "  \"interval\": " << interval_ << ",\n"
       << "  \"dt\": " << dt_ << ",\n"
       << "  \"files\": " << files_ << ",\n"
-      << "  \"pattern\": \"snapshot_{:05d}." << modeName(mode_) << "\",\n"
+      << "  \"rle\": " << (rle_ ? "true" : "false") << ",\n"
+      << "  \"pattern\": \"snapshot_{:05d}." << modeName(mode_) << (rle_ ? ".rle" : "")
+      << "\",\n"
       << "  \"quantization\": \"q = round((x - lo) / (hi - lo) * (2^bits - 1)); "
          "lo, hi per snapshot in compress_snapshots.csv\"\n"
       << "}\n";
@@ -231,7 +258,7 @@ class SnapshotCompressor
   Mode mode_;
   int files_ = 0;
   unsigned long long raw_bytes_ = 0, stored_bytes_ = 0;
-  double t_copy_s_ = 0, t_quant_s_ = 0, t_write_s_ = 0;
+  double t_copy_s_ = 0, t_quant_s_ = 0, t_write_s_ = 0, t_rle_s_ = 0;
 
  private:
   bool global_;
@@ -242,7 +269,36 @@ class SnapshotCompressor
   Bounds running_;
   std::vector<float> field_;    // the snapshot, on the host
   std::vector<uint8_t> bytes_;  // its encoded bytes
+  bool rle_;
+  std::vector<uint8_t> rle_bytes_;  // bytes_ after the RLE
   std::ofstream csv_;
+
+  // Code of node i in bytes_: 1 byte (q8) or 2 bytes little-endian
+  uint32_t code(size_t i) const
+  {
+    if (mode_ == Mode::Q8) return bytes_[i];
+    return static_cast<uint32_t>(bytes_[2 * i] | (bytes_[2 * i + 1] << 8));
+  }
+
+  // bytes_ -> rle_bytes_ as (code, length) runs. Returns the number of runs.
+  size_t rleEncode()
+  {
+    const int width = mode_ == Mode::Q8 ? 1 : 2;
+    rle_bytes_.clear();
+    size_t runs = 0;
+    for (size_t i = 0; i < n_;)
+    {
+      const uint32_t c = code(i);
+      size_t len = 1;
+      while (i + len < n_ && len < 65535 && code(i + len) == c) len++;
+      for (int k = 0; k < width; k++) rle_bytes_.push_back(static_cast<uint8_t>(c >> (8 * k)));
+      rle_bytes_.push_back(static_cast<uint8_t>(len & 0xffu));
+      rle_bytes_.push_back(static_cast<uint8_t>(len >> 8));
+      runs++;
+      i += len;
+    }
+    return runs;
+  }
 
   // field_ -> bytes_ (little-endian)
   void encode(Bounds b)
