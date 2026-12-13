@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "insitu_analysis.h"
+#include "insitu_compress.h"
 #include "sem_proxy_options.h"
 
 /**
@@ -199,6 +200,7 @@ class SEMproxy
   double insitu_global_max_ = 0.0; 
   int insitu_last_it_ = 0;
   std::unique_ptr<insitu::SismoGram> insitu_gram_;
+  std::unique_ptr<compress::SnapshotCompressor> compressor_;  // --compress
 #ifdef USE_KOKKOS
   std::unique_ptr<insitu::NodeMaps> insitu_maps_;
 #endif

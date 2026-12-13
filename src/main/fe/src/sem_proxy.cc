@@ -148,6 +148,17 @@ SEMproxy::SEMproxy(const SemProxyOptions& opt)
   initInsitu(opt);
   initPpm(opt);
 
+  if (opt.compress != "none")
+  {
+    compress::Options c;
+    c.mode = opt.compress;
+    c.bounds = opt.compress_bounds;
+    c.folder = opt.compress_folder;
+    c.interval = opt.compress_interval > 0 ? opt.compress_interval : opt.snap_interval;
+    compressor_ = std::make_unique<compress::SnapshotCompressor>(
+        c, m_mesh->getNumberOfNodes(), dt_);
+  }
+
   std::cout << "Number of node is " << m_mesh->getNumberOfNodes() << std::endl;
   std::cout << "Number of element is " << m_mesh->getNumberOfElements()
             << std::endl;
@@ -252,6 +263,10 @@ void SEMproxy::run()
 
     if (ppm_ && indexTimeSample % ppm_interval_ == 0) {
       savePPM(indexTimeSample);
+      
+    if (compressor_ && indexTimeSample % compressor_->interval() == 0)
+    {
+      compressor_->step(pnGlobal, i1, indexTimeSample);
     }
 
     // ---- Pression aux récepteurs ----
@@ -355,6 +370,7 @@ void SEMproxy::run()
 
   if (is_sismos_) saveSismos();
   finishInsitu();
+  if (compressor_) compressor_->finish();
   // B3 : ancien printf("Wave-speed ...") supprimé
 
   if (is_statistics_)
@@ -674,12 +690,14 @@ void SEMproxy::writeMetrics()
   const double mega = 1e6;
   const double tSnap = snap_write_seconds_;
   const double tSismo = is_sismos_ ? sismo_write_seconds_ : 0.0;
+  const compress::SnapshotCompressor* cz = compressor_.get();
   // t_io_s = file writes only, every output included
-  const double tIo =
-      tSnap + tSismo + slice_write_seconds_ + statistics_write_seconds_;
+  const double tIo = tSnap + tSismo + slice_write_seconds_ +
+                     statistics_write_seconds_ + (cz ? cz->t_write_s_ : 0.0);
   // device -> host copies made before writing or analysing on the host
   const double tCopies = snap_host_copy_seconds_ + slice_host_copy_seconds_ +
-                         statistics_host_copy_seconds_;
+                         statistics_host_copy_seconds_ +
+                         (cz ? cz->t_copy_s_ : 0.0);
   // computations added to the simulation (insitu_copy_s_ is already counted
   // inside insitu_stats_s_)
   const double tInsitu = insitu_stats_s_ + insitu_pod_s_ + insitu_sismo_s_ +
@@ -689,7 +707,8 @@ void SEMproxy::writeMetrics()
   // part of t_receivers_s_: leave it out here to avoid counting it twice
   const double tAnalysis = slice_extract_seconds_ +
                            statistics_compute_seconds_ +
-                           (tInsitu - insitu_sismo_s_) + t_speed_s_;
+                           (tInsitu - insitu_sismo_s_) + t_speed_s_ +
+                           (cz ? cz->t_quant_s_ : 0.0);
   // what no timer covers: progress prints, loop overhead, untimed diagnostics
   const double tOther =
       t_run_s_ - t_compute_s_ - t_receivers_s_ - tIo - tCopies - tAnalysis;
@@ -815,6 +834,15 @@ void SEMproxy::writeMetrics()
   m.addNum("t_insitu_kmeans_s", insitu_kmeans_s_);
   m.addNum("t_insitu_svd_s", insitu_svd_s_);
   m.addNum("t_insitu_total_s", tInsitu);
+
+  m.addStr("compress", cz ? compress::modeName(cz->mode_) : "none");
+  m.addInt("compress_files", cz ? cz->files_ : 0);
+  m.addInt("compress_raw_bytes", cz ? static_cast<long long>(cz->raw_bytes_) : 0);
+  m.addInt("compress_stored_bytes", cz ? static_cast<long long>(cz->stored_bytes_) : 0);
+  m.addNum("compress_ratio", cz ? cz->ratio() : 0.0);
+  m.addNum("t_compress_copy_s", cz ? cz->t_copy_s_ : 0.0);
+  m.addNum("t_compress_quant_s", cz ? cz->t_quant_s_ : 0.0);
+  m.addNum("t_compress_write_s", cz ? cz->t_write_s_ : 0.0);
   m.addInt("insitu_bus_field_bytes", static_cast<long long>(insitu_copy_bytes_));
   m.addInt("insitu_bus_result_bytes", static_cast<long long>(insitu_result_bytes_));
   m.addInt("insitu_pod_basis_bytes",

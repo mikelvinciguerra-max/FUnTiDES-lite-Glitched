@@ -57,6 +57,12 @@ class SemProxyOptions
   bool insitu_var_compare = false;  
   std::string insitu_var_offsets = "0";  
 
+  // TP3 compression (insitu_compress.h)
+  std::string compress = "none";             // none | f16 | q8 | q16
+  std::string compress_bounds = "snapshot";  // snapshot | global
+  int compress_interval = 0;                 // 0 = --snap-interval
+  std::string compress_folder = "compressed";
+
   std::string metrics_file = ""; 
   std::string metrics_csv = "";  
   std::string run_label = "";    
@@ -73,6 +79,8 @@ class SemProxyOptions
       throw std::runtime_error("snap-interval must be > 0");
     if (print_interval < 0)
       throw std::runtime_error("print-interval must be >= 0");
+    if (compress != "none" && compress_interval <= 0 && snap_interval <= 0)
+      throw std::runtime_error("compress-interval or snap-interval must be > 0");
     if (stats_interval < 0)
       throw std::runtime_error("stats-interval must be >= 0");
     // --stats only falls back on --snap-interval when --stats-interval is 0
@@ -203,6 +211,17 @@ class SemProxyOptions
         cxxopts::value<int>(o.insitu_interval))(
         "insitu-folder", "Output folder of the in-situ results",
         cxxopts::value<std::string>(o.insitu_folder))(
+        "compress", "In-situ lossy compression of the snapshots: none, f16, q8, q16",
+        cxxopts::value<std::string>(o.compress))(
+        "compress-bounds",
+        "Quantization bounds: snapshot (min/max of each snapshot) or global "
+        "(running min/max)",
+        cxxopts::value<std::string>(o.compress_bounds))(
+        "compress-interval",
+        "Iterations between two compressed snapshots (0 = --snap-interval)",
+        cxxopts::value<int>(o.compress_interval))(
+        "compress-folder", "Output folder of the compressed snapshots",
+        cxxopts::value<std::string>(o.compress_folder))(
         "insitu-modes", "Also write the POD modes (insitu_pod_modes.bin)",
         cxxopts::value<bool>(o.insitu_modes))(
         "insitu-sismo-svd",
