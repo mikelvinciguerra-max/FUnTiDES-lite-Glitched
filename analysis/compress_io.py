@@ -3,6 +3,7 @@
 
 Inverse de la quantification :
     RLE     : runs (code, longueur) -> codes, si --compress-rle
+    delta   : codes = codes du snapshot précédent + différences (--compress-delta time)
     f16     : demi-précision IEEE 754 -> float32 (exact)
     q8, q16 : x' = lo + q * (hi - lo) / (2^bits - 1), avec lo, hi du snapshot
               (colonnes lo, hi de compress_snapshots.csv)
@@ -48,15 +49,21 @@ def decode(raw, mode, n, lo, hi):
     return np.float32(lo) + q.astype(np.float32) * step
 
 
-def rle_decode(raw, n, width):
-    """Runs (code sur `width` octets, longueur sur 2 octets) -> codes empaquetés."""
+def rle_values(raw, n, width, signed=False):
+    """Runs (valeur sur `width` octets LE, longueur sur 2 octets) -> n valeurs."""
     runs = np.frombuffer(raw, dtype=np.uint8).reshape(-1, width + 2)
-    codes = runs[:, 0].astype(np.uint32)
-    if width == 2:
-        codes |= runs[:, 1].astype(np.uint32) << 8
+    v = np.zeros(runs.shape[0], dtype=np.int64)
+    for k in range(width):
+        v |= runs[:, k].astype(np.int64) << (8 * k)
+    if signed:  # complément à 2 sur `width` octets
+        v = np.where(v >= 1 << (8 * width - 1), v - (1 << (8 * width)), v)
     lengths = runs[:, width].astype(np.int64) | (runs[:, width + 1].astype(np.int64) << 8)
-    full = np.repeat(codes, lengths)[:n]
-    return full.astype(np.uint8 if width == 1 else "<u2").tobytes()
+    return np.repeat(v, lengths)[:n]
+
+
+def rle_decode(raw, n, width):
+    """Runs de codes -> octets empaquetés (q8 : uint8, f16/q16 : uint16)."""
+    return rle_values(raw, n, width).astype(np.uint8 if width == 1 else "<u2").tobytes()
 
 
 def read_raw(folder, it, meta):
@@ -71,10 +78,19 @@ def read_raw(folder, it, meta):
 
 def iter_snapshots(folder):
     meta, rows = read_folder(folder)
+    n, mode = int(meta["n_nodes"]), meta["mode"]
+    prev = np.zeros(n, dtype=np.int64)
     for it in sorted(rows):
         r = rows[it]
-        yield it, decode(read_raw(folder, it, meta), meta["mode"], int(meta["n_nodes"]),
-                         float(r["lo"]), float(r["hi"]))
+        if meta.get("delta", "none") == "time":
+            # différences avec le snapshot précédent : on les ajoute aux codes précédents
+            with open(os.path.join(folder, f"snapshot_{it:05d}.{mode}.rle"), "rb") as f:
+                d = rle_values(f.read(), n, 2 if mode == "q8" else 4, signed=True)
+            prev = prev + d
+            raw = prev.astype(np.uint8 if mode == "q8" else "<u2").tobytes()
+        else:
+            raw = read_raw(folder, it, meta)
+        yield it, decode(raw, mode, n, float(r["lo"]), float(r["hi"]))
 
 
 def main():

@@ -161,6 +161,8 @@ Formats : float32 brut sans en-tête ; les formes et les coordonnées sont dans
 | `--compress-interval N` | itérations entre deux snapshots compressés (0 = `--snap-interval`) |
 | `--compress-folder D` | dossier de sortie (défaut `compressed`) |
 | `--compress-rle` | encodage RLE (sans perte) des codes avant l'écriture : fichiers `.rle` |
+| `--compress-range R` | avec `--compress-bounds global` : bornes fixes [-R, R] (max \|p\| d'un run pilote) au lieu du min/max courant |
+| `--compress-delta time` | avant le RLE, stocke la différence avec le snapshot précédent (q8/q16, `--compress-rle` et `--compress-range` obligatoires) |
 
 Décompression : `python3 analysis/compress_io.py compressed --out reconstructed --nodes snapshots`
 écrit des snapshots float32 au format de `--snapshots`.
@@ -172,6 +174,16 @@ python3 analysis/compress_error.py --snap-dir snapshots --compressed c_f16 c_q8 
 python3 analysis/compress_tp2.py   --snap-dir snapshots --bits 4 8 12 16 --out compress_tp2
 python3 analysis/compress_ratio.py c_q8_rle c_q16_rle --out compress_ratio   # taux RLE au cours du temps
 ```
+
+Les 5 combinaisons (f16, q16, q8, q8 + RLE, q8 + différences + RLE) sur une taille, puis
+erreur, tableau et taux au cours du temps (binaire déjà compilé) :
+
+```sh
+EX=70 sbatch bench/bench_compress.sh     # -> bench_results/compress_<job>/table/compress_table.md
+```
+
+Bilan du tableau = temps d'écriture économisé − temps ajouté (copie, quantification, RLE),
+avec le débit d'écriture des snapshots float32 du même run.
 
 ### Mesures
 

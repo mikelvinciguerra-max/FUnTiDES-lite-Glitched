@@ -63,6 +63,8 @@ class SemProxyOptions
   int compress_interval = 0;                 // 0 = --snap-interval
   std::string compress_folder = "compressed";
   bool compress_rle = false;                 // lossless RLE after quantization
+  float compress_range = 0.f;                // fixed global bounds [-R, R]
+  std::string compress_delta = "none";       // none | time
 
   std::string metrics_file = ""; 
   std::string metrics_csv = "";  
@@ -80,6 +82,8 @@ class SemProxyOptions
       throw std::runtime_error("snap-interval must be > 0");
     if (print_interval < 0)
       throw std::runtime_error("print-interval must be >= 0");
+    if (compress_delta != "none" && compress_delta != "time")
+      throw std::runtime_error("compress-delta must be none or time");
     if (compress != "none" && compress_interval <= 0 && snap_interval <= 0)
       throw std::runtime_error("compress-interval or snap-interval must be > 0");
     if (stats_interval < 0)
@@ -225,6 +229,14 @@ class SemProxyOptions
         cxxopts::value<std::string>(o.compress_folder))(
         "compress-rle", "Run-length encode the quantized codes (lossless) before writing",
         cxxopts::value<bool>(o.compress_rle))(
+        "compress-range",
+        "Fixed global bounds [-R, R] with --compress-bounds global (e.g. max|p| "
+        "of a pilot run); 0 = running min/max",
+        cxxopts::value<float>(o.compress_range))(
+        "compress-delta",
+        "time: store the difference with the previous snapshot before the RLE "
+        "(needs --compress-rle and --compress-range)",
+        cxxopts::value<std::string>(o.compress_delta))(
         "insitu-modes", "Also write the POD modes (insitu_pod_modes.bin)",
         cxxopts::value<bool>(o.insitu_modes))(
         "insitu-sismo-svd",

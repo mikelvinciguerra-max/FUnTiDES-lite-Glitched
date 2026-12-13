@@ -37,14 +37,14 @@ def main():
             meta, rows = cio.read_folder(folder)
             n = int(meta["n_nodes"])
             t, ratio, active = [], [], []
-            for it in sorted(rows):
-                codes = np.frombuffer(cio.read_raw(folder, it, meta),
-                                      dtype=np.uint8 if meta["mode"] == "q8" else "<u2")
+            for it, p in cio.iter_snapshots(folder):
+                codes = p  # valeurs reconstruites : mêmes répétitions que les codes
                 t.append(float(rows[it]["time_s"]))
                 ratio.append(4.0 * n / int(rows[it]["stored_bytes"]))
                 active.append(1.0 - np.unique(codes, return_counts=True)[1].max() / n)
                 f.write(f"{folder},{t[-1]},{ratio[-1]},{active[-1]}\n")
-            ax.semilogy(t, ratio, label=f"{meta['mode']} + RLE")
+            label = f"{meta['mode']} + RLE" + (" + diff. temps" if meta.get("delta") == "time" else "")
+            ax.semilogy(t, ratio, label=label)
             if k == 0:
                 ax2.plot(t, 100 * np.array(active), "k--", lw=1, label="nœuds atteints par l'onde")
             print(f"{folder:16s} taux : début {ratio[0]:7.1f}, fin {ratio[-1]:5.2f} ; "

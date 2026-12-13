@@ -26,6 +26,14 @@
  * q16), length on 2 bytes (uint16, runs longer than 65535 are split). File
  * snapshot_<it:05d>.<mode>.rle. RLE only pays off where equal codes follow each
  * other: in the regions the wave has not reached yet.
+ *
+ * Combination (--compress-delta time, with --compress-rle): each node stores
+ * the difference of its code with the previous snapshot instead of the code.
+ * Where nothing moves the difference is 0, which makes longer runs. It needs
+ * the same bounds for every snapshot: --compress-bounds global
+ * --compress-range R gives the fixed bounds [-R, R] (max|p| of a pilot run).
+ * Differences are signed: int16 for q8, int32 for q16 in the RLE stream; the
+ * first snapshot is stored against a zero "previous" snapshot.
  */
 
 #include <algorithm>
@@ -128,6 +136,8 @@ struct Options
   std::string folder = "compressed";
   int interval = 10;
   bool rle = false;  // --compress-rle
+  float range = 0.0f;  // --compress-range: fixed global bounds [-R, R]
+  bool delta = false;  // --compress-delta time
 };
 
 class SnapshotCompressor
@@ -140,8 +150,13 @@ class SnapshotCompressor
         interval_(opt.interval),
         n_(static_cast<size_t>(nbNodes)),
         dt_(dt),
-        rle_(opt.rle)
+        rle_(opt.rle),
+        range_(opt.range),
+        delta_(opt.delta)
   {
+    if (delta_ && (!rle_ || mode_ == Mode::F16 || !global_ || range_ <= 0.0f))
+      throw std::runtime_error("--compress-delta time needs q8 or q16, --compress-rle, "
+                               "--compress-bounds global and --compress-range R");
     if (opt.bounds != "snapshot" && opt.bounds != "global")
       throw std::runtime_error("--compress-bounds must be snapshot or global");
     std::filesystem::create_directories(folder_);
@@ -177,7 +192,9 @@ class SnapshotCompressor
     const auto mm = std::minmax_element(field_.begin(), field_.end());
     const Bounds snap{*mm.first, *mm.second};
     Bounds b = snap;
-    if (global_)  // running bounds: they only grow
+    if (global_ && range_ > 0.0f)  // fixed bounds (pilot run)
+      b = Bounds{-range_, range_};
+    else if (global_)  // running bounds: they only grow
     {
       if (files_ == 0) running_ = snap;
       running_.lo = std::min(running_.lo, snap.lo);
@@ -239,6 +256,8 @@ class SnapshotCompressor
       << "  \"dt\": " << dt_ << ",\n"
       << "  \"files\": " << files_ << ",\n"
       << "  \"rle\": " << (rle_ ? "true" : "false") << ",\n"
+      << "  \"range\": " << range_ << ",\n"
+      << "  \"delta\": \"" << (delta_ ? "time" : "none") << "\",\n"
       << "  \"pattern\": \"snapshot_{:05d}." << modeName(mode_) << (rle_ ? ".rle" : "")
       << "\",\n"
       << "  \"quantization\": \"q = round((x - lo) / (hi - lo) * (2^bits - 1)); "
@@ -270,7 +289,11 @@ class SnapshotCompressor
   std::vector<float> field_;    // the snapshot, on the host
   std::vector<uint8_t> bytes_;  // its encoded bytes
   bool rle_;
+  float range_;
+  bool delta_;
   std::vector<uint8_t> rle_bytes_;  // bytes_ after the RLE
+  std::vector<int32_t> values_;     // what the RLE reads: codes or differences
+  std::vector<int32_t> prev_;       // codes of the previous snapshot (delta)
   std::ofstream csv_;
 
   // Code of node i in bytes_: 1 byte (q8) or 2 bytes little-endian
@@ -280,17 +303,32 @@ class SnapshotCompressor
     return static_cast<uint32_t>(bytes_[2 * i] | (bytes_[2 * i + 1] << 8));
   }
 
-  // bytes_ -> rle_bytes_ as (code, length) runs. Returns the number of runs.
+  // bytes_ -> rle_bytes_ as (value, length) runs. Returns the number of runs.
+  // value = the code, or with --compress-delta the difference with the
+  // previous snapshot (signed: 2 bytes for q8, 4 bytes for q16)
   size_t rleEncode()
   {
-    const int width = mode_ == Mode::Q8 ? 1 : 2;
+    values_.resize(n_);
+    for (size_t i = 0; i < n_; i++) values_[i] = static_cast<int32_t>(code(i));
+    int width = mode_ == Mode::Q8 ? 1 : 2;
+    if (delta_)
+    {
+      if (prev_.empty()) prev_.assign(n_, 0);
+      for (size_t i = 0; i < n_; i++)
+      {
+        const int32_t c = values_[i];
+        values_[i] = c - prev_[i];
+        prev_[i] = c;
+      }
+      width = mode_ == Mode::Q8 ? 2 : 4;
+    }
     rle_bytes_.clear();
     size_t runs = 0;
     for (size_t i = 0; i < n_;)
     {
-      const uint32_t c = code(i);
+      const uint32_t c = static_cast<uint32_t>(values_[i]);
       size_t len = 1;
-      while (i + len < n_ && len < 65535 && code(i + len) == c) len++;
+      while (i + len < n_ && len < 65535 && values_[i + len] == values_[i]) len++;
       for (int k = 0; k < width; k++) rle_bytes_.push_back(static_cast<uint8_t>(c >> (8 * k)));
       rle_bytes_.push_back(static_cast<uint8_t>(len & 0xffu));
       rle_bytes_.push_back(static_cast<uint8_t>(len >> 8));
