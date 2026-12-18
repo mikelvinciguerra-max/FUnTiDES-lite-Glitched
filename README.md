@@ -143,7 +143,6 @@ Formats : float32 brut sans en-tête ; les formes et les coordonnées sont dans
 | `--insitu-interval N` | itérations entre deux analyses (0 = `--snap-interval`) |
 | `--insitu-pod-rank K` | POD en flux avec au plus K modes (0 = désactivée) |
 | `--insitu-modes` | écrit aussi les modes POD |
-| `--insitu-velocity` | vitesse de l'onde (rayon de la crête, temps d'arrivée) |
 | `--insitu-sismo-svd` | valeurs singulières de la matrice des sismos |
 | `--insitu-kmeans K` | k-means (K de 2 à 8) sur les cartes par nœud |
 | `--insitu-maps` | cartes par nœud : max \|p\|, première arrivée, temps du pic |
