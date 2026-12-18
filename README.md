@@ -185,6 +185,29 @@ EX=70 sbatch bench/bench_compress.sh     # -> bench_results/compress_<job>/table
 Bilan du tableau = temps d'écriture économisé − temps ajouté (copie, quantification, RLE),
 avec le débit d'écriture des snapshots float32 du même run.
 
+### Sorties pilotées (TP3, `insitu_pilot.h`)
+
+La simulation décide elle-même quoi écrire. Tous les `--pilot-interval`
+pas (0 = `--snap-interval`), max |p| et l'énergie Σp² sont réduits sur le
+device. Les seuils sont relatifs au max |p| courant.
+
+| Option | Effet |
+|---|---|
+| `--pilot-roi` | région d'intérêt : seuls les nœuds où \|p\| > `--pilot-threshold` × max (défaut 1e-3) sont compactés (`parallel_scan`) et écrits avec leurs indices ; au-delà de 50 % de nœuds actifs, le pas est écrit en dense |
+| `--pilot-events` | snapshot complet `event_<it>.bin` quand l'onde atteint un récepteur (`--pilot-arrival`, défaut 1e-2) ou quand max \|p\| varie d'un facteur `--pilot-jump` (défaut 2) |
+| `--pilot-stop energy\|receivers` | arrêt anticipé : énergie < `--pilot-stop-rel` × pic, ou `--pilot-stop-delay` pas après l'arrivée au dernier récepteur |
+
+```sh
+semproxy --ex 50 --timemax 1.5 --snapshots --snap-interval 20 \
+    --receivers-file rcv.txt --pilot-roi --pilot-events
+python3 analysis/pilot_analysis.py pilot --snapshots snapshots --out pilot_report
+```
+
+`pilot/` contient `roi_<it>.bin`, `event_<it>.bin`, `pilot_steps.csv`,
+`pilot_events.csv` et `pilot_meta.json`. Le temps de réduction et de
+compaction compte dans `t_analysis_s`, les copies dans `t_copies_s`, les
+écritures dans `t_io_s`.
+
 ### Mesures
 
 | Option | Effet |
