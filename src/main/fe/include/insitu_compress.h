@@ -58,6 +58,21 @@
 namespace compress
 {
 
+// Copies column col of a (nodes x k) field to dst[0..n) on the host in one
+// Kokkos::deep_copy, like saveSnapshot. Reading the field node by node from
+// the host instead goes through UVM one page fault at a time: ~20x slower.
+template <class Field, class T>
+inline void copyColumnToHost(const Field& field, int col, T* dst, size_t n)
+{
+#ifdef USE_KOKKOS
+  Kokkos::fence();
+  Kokkos::View<T*, Kokkos::HostSpace, Kokkos::MemoryTraits<Kokkos::Unmanaged>> host(dst, n);
+  Kokkos::deep_copy(host, Kokkos::subview(field, Kokkos::ALL, col));
+#else
+  for (size_t i = 0; i < n; i++) dst[i] = field(i, col);
+#endif
+}
+
 // float32 -> binary16, round to nearest, ties to even.
 // float32  = 1 sign | 8 exponent (bias 127) | 23 mantissa bits
 // binary16 = 1 sign | 5 exponent (bias 15)  | 10 mantissa bits
@@ -184,7 +199,7 @@ class SnapshotCompressor
     Kokkos::fence();
 #endif
     auto t0 = clock::now();
-    for (size_t i = 0; i < n_; i++) field_[i] = pn(i, col);
+    copyColumnToHost(pn, col, field_.data(), n_);
     const double tCopy = sec(t0);
 
     // 2. bounds, then quantization into bytes_

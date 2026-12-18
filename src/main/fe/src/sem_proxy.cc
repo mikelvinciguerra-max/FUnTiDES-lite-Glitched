@@ -16,6 +16,7 @@
 #include <iomanip>
 #include <iostream>
 #include <sstream>
+#include <type_traits>
 #include <variant>
 
 #include "run_metrics.h"
@@ -748,7 +749,7 @@ void SEMproxy::writeMetrics()
                            (pl ? pl->t_reduce_s_ + pl->t_select_s_ : 0.0);
   // what no timer covers: progress prints, loop overhead, untimed diagnostics
   const double tOther =
-      t_run_s_ - t_compute_s_ - t_receivers_s_ - tIo - tCopies - tAnalysis - t_ppm_s_;
+      t_run_s_ - t_compute_s_ - t_receivers_s_ - tIo - tCopies - tAnalysis;
   const unsigned long long nodesBytes =
       is_snapshots_
           ? static_cast<unsigned long long>(m_mesh->getNumberOfNodes()) * 3 *
@@ -1334,6 +1335,15 @@ void SEMproxy::saveSnapshot(int indexTimeSample)
   f.write(reinterpret_cast<const char*>(snap_buffer_.data()),
           snap_buffer_.size() * sizeof(float));
   f.close();
+  if (snap_fsync_)
+  {
+    const int fd = ::open(filename.str().c_str(), O_RDONLY);
+    if (fd >= 0)
+    {
+      ::fsync(fd);
+      ::close(fd);
+    }
+  }
 
   snap_count_++;
   snap_bytes_ += snap_buffer_.size() * sizeof(float);
@@ -1351,11 +1361,11 @@ void SEMproxy::saveField(const Field& field, const std::string& filename,
 
   const int nbNodes = m_mesh->getNumberOfNodes();
   std::vector<float> buffer(nbNodes);
+  std::vector<std::decay_t<decltype(field(0, 0))>> host(nbNodes);
   const auto copyStart = std::chrono::steady_clock::now();
+  compress::copyColumnToHost(field, 0, host.data(), host.size());
   for (int n = 0; n < nbNodes; n++)
-  {
-    buffer[n] = static_cast<float>(field(n, 0) / divisor);
-  }
+    buffer[n] = static_cast<float>(host[n] / divisor);
   statistics_host_copy_seconds_ += std::chrono::duration<double>(
       std::chrono::steady_clock::now() - copyStart).count();
 

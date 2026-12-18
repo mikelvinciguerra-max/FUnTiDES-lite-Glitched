@@ -43,6 +43,8 @@
 
 #include <data_type.h>
 
+#include "insitu_compress.h"
+
 #ifdef USE_KOKKOS
 #include <Kokkos_Core.hpp>
 #endif
@@ -335,7 +337,7 @@ class PilotOutputs
 #endif
       t0 = clock::now();
       full_.resize(n_);
-      for (size_t i = 0; i < n_; i++) full_[i] = pn(i, col);
+      compress::copyColumnToHost(pn, col, full_.data(), n_);
       tCopy += sec(t0);
       dense_steps_++;
     }
@@ -369,7 +371,7 @@ class PilotOutputs
 #endif
     auto t0 = clock::now();
     full_.resize(n_);
-    for (size_t i = 0; i < n_; i++) full_[i] = pn(i, col);
+    compress::copyColumnToHost(pn, col, full_.data(), n_);
     t_copy_s_ += sec(t0);
     t0 = clock::now();
     std::ofstream f(name("event", it), std::ios::binary);
