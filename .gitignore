@@ -266,6 +266,10 @@ sismos/
 slices/
 insitu/
 stats/
+compressed/
+pilot/
+pilot_report/
+reconstructed/
 logs/
 metrics/
 bench_out_*/

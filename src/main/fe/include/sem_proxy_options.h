@@ -57,6 +57,27 @@ class SemProxyOptions
   bool insitu_var_compare = false;  
   std::string insitu_var_offsets = "0";  
 
+  // TP3 compression (insitu_compress.h)
+  std::string compress = "none";             // none | f16 | q8 | q16
+  std::string compress_bounds = "snapshot";  // snapshot | global
+  int compress_interval = 0;                 // 0 = --snap-interval
+  std::string compress_folder = "compressed";
+  bool compress_rle = false;                 // lossless RLE after quantization
+  float compress_range = 0.f;                // fixed global bounds [-R, R]
+  std::string compress_delta = "none";       // none | time
+
+  // TP3 part 3: outputs driven by the simulation (insitu_pilot.h)
+  bool pilot_roi = false;
+  bool pilot_events = false;
+  std::string pilot_stop = "none";  // none | energy | receivers
+  float pilot_threshold = 1e-3f;    // ROI, relative to the running max |p|
+  float pilot_arrival = 1e-2f;      // receiver arrival, same reference
+  float pilot_jump = 2.f;
+  float pilot_stop_rel = 1e-3f;
+  int pilot_stop_delay = 0;
+  int pilot_interval = 0;           // 0 = --snap-interval
+  std::string pilot_folder = "pilot";
+
   std::string metrics_file = ""; 
   std::string metrics_csv = "";  
   std::string run_label = "";    
@@ -73,6 +94,16 @@ class SemProxyOptions
       throw std::runtime_error("snap-interval must be > 0");
     if (print_interval < 0)
       throw std::runtime_error("print-interval must be >= 0");
+    if (compress_delta != "none" && compress_delta != "time")
+      throw std::runtime_error("compress-delta must be none or time");
+    if ((pilot_roi || pilot_events || pilot_stop != "none") && pilot_interval <= 0 &&
+        snap_interval <= 0)
+      throw std::runtime_error("pilot-interval or snap-interval must be > 0");
+    if (pilot_threshold <= 0 || pilot_arrival <= 0 || pilot_jump <= 1 || pilot_stop_rel <= 0 || pilot_stop_delay < 0)
+      throw std::runtime_error("pilot-threshold, pilot-arrival, pilot-stop-rel > 0, pilot-jump > 1, "
+                               "pilot-stop-delay >= 0");
+    if (compress != "none" && compress_interval <= 0 && snap_interval <= 0)
+      throw std::runtime_error("compress-interval or snap-interval must be > 0");
     if (stats_interval < 0)
       throw std::runtime_error("stats-interval must be >= 0");
     // --stats only falls back on --snap-interval when --stats-interval is 0
@@ -203,6 +234,55 @@ class SemProxyOptions
         cxxopts::value<int>(o.insitu_interval))(
         "insitu-folder", "Output folder of the in-situ results",
         cxxopts::value<std::string>(o.insitu_folder))(
+        "compress", "In-situ lossy compression of the snapshots: none, f16, q8, q16",
+        cxxopts::value<std::string>(o.compress))(
+        "compress-bounds",
+        "Quantization bounds: snapshot (min/max of each snapshot) or global "
+        "(running min/max)",
+        cxxopts::value<std::string>(o.compress_bounds))(
+        "compress-interval",
+        "Iterations between two compressed snapshots (0 = --snap-interval)",
+        cxxopts::value<int>(o.compress_interval))(
+        "compress-folder", "Output folder of the compressed snapshots",
+        cxxopts::value<std::string>(o.compress_folder))(
+        "compress-rle", "Run-length encode the quantized codes (lossless) before writing",
+        cxxopts::value<bool>(o.compress_rle))(
+        "compress-range",
+        "Fixed global bounds [-R, R] with --compress-bounds global (e.g. max|p| "
+        "of a pilot run); 0 = running min/max",
+        cxxopts::value<float>(o.compress_range))(
+        "compress-delta",
+        "time: store the difference with the previous snapshot before the RLE "
+        "(needs --compress-rle and --compress-range)",
+        cxxopts::value<std::string>(o.compress_delta))(
+        "pilot-roi",
+        "Region of interest: write only the nodes with |p| > threshold, with "
+        "their indices",
+        cxxopts::value<bool>(o.pilot_roi))(
+        "pilot-events",
+        "Write a full snapshot when the wave reaches a receiver or when max|p| "
+        "changes by more than --pilot-jump",
+        cxxopts::value<bool>(o.pilot_events))(
+        "pilot-stop", "Early stop: none, energy or receivers",
+        cxxopts::value<std::string>(o.pilot_stop))(
+        "pilot-threshold",
+        "ROI threshold, relative to the running max|p| (default 1e-3)",
+        cxxopts::value<float>(o.pilot_threshold))(
+        "pilot-arrival",
+        "Receiver arrival threshold, relative to the running max|p| (default 1e-2)",
+        cxxopts::value<float>(o.pilot_arrival))(
+        "pilot-jump", "max|p| change factor that triggers an event snapshot",
+        cxxopts::value<float>(o.pilot_jump))(
+        "pilot-stop-rel", "Energy stop: energy < rel x peak energy",
+        cxxopts::value<float>(o.pilot_stop_rel))(
+        "pilot-stop-delay",
+        "Receivers stop: iterations to keep after the last arrival",
+        cxxopts::value<int>(o.pilot_stop_delay))(
+        "pilot-interval",
+        "Iterations between two pilot steps (0 = --snap-interval)",
+        cxxopts::value<int>(o.pilot_interval))(
+        "pilot-folder", "Output folder of the pilot outputs",
+        cxxopts::value<std::string>(o.pilot_folder))(
         "insitu-modes", "Also write the POD modes (insitu_pod_modes.bin)",
         cxxopts::value<bool>(o.insitu_modes))(
         "insitu-sismo-svd",

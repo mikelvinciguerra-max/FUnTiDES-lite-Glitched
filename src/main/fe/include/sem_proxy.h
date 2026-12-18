@@ -21,6 +21,8 @@
 #include <vector>
 
 #include "insitu_analysis.h"
+#include "insitu_compress.h"
+#include "insitu_pilot.h"
 #include "sem_proxy_options.h"
 
 /**
@@ -199,6 +201,9 @@ class SEMproxy
   double insitu_global_max_ = 0.0; 
   int insitu_last_it_ = 0;
   std::unique_ptr<insitu::SismoGram> insitu_gram_;
+  std::unique_ptr<compress::SnapshotCompressor> compressor_;  // --compress
+  std::unique_ptr<pilot::PilotOutputs> pilot_;                // --pilot-*
+  int iterations_done_ = 0;  // < num_sample_ after a --pilot-stop
 #ifdef USE_KOKKOS
   std::unique_ptr<insitu::NodeMaps> insitu_maps_;
 #endif
@@ -272,6 +277,10 @@ class SEMproxy
   int ppm_height_ = 0;
   std::string ppm_folder_ = "ppm";
   std::vector<int> ppm_nodes_;
+  int ppm_files_ = 0;
+  unsigned long long ppm_bytes_ = 0;
+  double ppm_render_s_ = 0.0;  // in t_analysis_s
+  double ppm_write_s_ = 0.0;   // in t_io_s
 
   void init_source();
   

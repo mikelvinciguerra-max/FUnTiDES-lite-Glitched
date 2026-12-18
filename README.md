@@ -151,6 +151,62 @@ Formats : float32 brut sans en-tête ; les formes et les coordonnées sont dans
 | `--insitu-var-offsets L` | décalages ajoutés au champ pour ce test (ex. `0,1e3,1e5`) |
 | `--insitu-folder D` | dossier des résultats in-situ |
 
+### Compression in-situ (TP3, `insitu_compress.h`)
+
+| Option | Effet |
+|--------|-------|
+| `--compress none\|f16\|q8\|q16` | compresse les snapshots pendant la simulation (flottant 16 bits, ou entiers sur 8 ou 16 bits) |
+| `--compress-bounds snapshot\|global` | bornes de quantification : min/max de chaque snapshot, ou min/max courant de tout le run |
+| `--compress-interval N` | itérations entre deux snapshots compressés (0 = `--snap-interval`) |
+| `--compress-folder D` | dossier de sortie (défaut `compressed`) |
+| `--compress-rle` | encodage RLE (sans perte) des codes avant l'écriture : fichiers `.rle` |
+| `--compress-range R` | avec `--compress-bounds global` : bornes fixes [-R, R] (max \|p\| d'un run pilote) au lieu du min/max courant |
+| `--compress-delta time` | avant le RLE, stocke la différence avec le snapshot précédent (q8/q16, `--compress-rle` et `--compress-range` obligatoires) |
+
+Décompression : `python3 analysis/compress_io.py compressed --out reconstructed --nodes snapshots`
+écrit des snapshots float32 au format de `--snapshots`.
+
+Erreur et effet sur les conclusions du TP2 (le run doit aussi avoir `--snapshots`, même intervalle) :
+
+```sh
+python3 analysis/compress_error.py --snap-dir snapshots --compressed c_f16 c_q8 c_q16 --out compress_error
+python3 analysis/compress_tp2.py   --snap-dir snapshots --bits 4 8 12 16 --out compress_tp2
+python3 analysis/compress_ratio.py c_q8_rle c_q16_rle --out compress_ratio   # taux RLE au cours du temps
+```
+
+Les 5 combinaisons (f16, q16, q8, q8 + RLE, q8 + différences + RLE) sur une taille, puis
+erreur, tableau et taux au cours du temps (binaire déjà compilé) :
+
+```sh
+EX=70 sbatch bench/bench_compress.sh     # -> bench_results/compress_<job>/table/compress_table.md
+```
+
+Bilan du tableau = temps d'écriture économisé − temps ajouté (copie, quantification, RLE),
+avec le débit d'écriture des snapshots float32 du même run.
+
+### Sorties pilotées (TP3, `insitu_pilot.h`)
+
+La simulation décide elle-même quoi écrire. Tous les `--pilot-interval`
+pas (0 = `--snap-interval`), max |p| et l'énergie Σp² sont réduits sur le
+device. Les seuils sont relatifs au max |p| courant.
+
+| Option | Effet |
+|---|---|
+| `--pilot-roi` | région d'intérêt : seuls les nœuds où \|p\| > `--pilot-threshold` × max (défaut 1e-3) sont compactés (`parallel_scan`) et écrits avec leurs indices ; au-delà de 50 % de nœuds actifs, le pas est écrit en dense |
+| `--pilot-events` | snapshot complet `event_<it>.bin` quand l'onde atteint un récepteur (`--pilot-arrival`, défaut 1e-2) ou quand max \|p\| varie d'un facteur `--pilot-jump` (défaut 2) |
+| `--pilot-stop energy\|receivers` | arrêt anticipé : énergie < `--pilot-stop-rel` × pic, ou `--pilot-stop-delay` pas après l'arrivée au dernier récepteur |
+
+```sh
+semproxy --ex 50 --timemax 1.5 --snapshots --snap-interval 20 \
+    --receivers-file rcv.txt --pilot-roi --pilot-events
+python3 analysis/pilot_analysis.py pilot --snapshots snapshots --out pilot_report
+```
+
+`pilot/` contient `roi_<it>.bin`, `event_<it>.bin`, `pilot_steps.csv`,
+`pilot_events.csv` et `pilot_meta.json`. Le temps de réduction et de
+compaction compte dans `t_analysis_s`, les copies dans `t_copies_s`, les
+écritures dans `t_io_s`.
+
 ### Mesures
 
 | Option | Effet |
@@ -186,6 +242,10 @@ dans le JSON qui accompagne chaque dossier.
 | `insitu/insitu_map_maxabs.bin` | `--insitu-maps` | float32 | (nœuds,) | max \|p\| par nœud |
 | `insitu/insitu_map_tfirst.bin`, `insitu_map_tpeak.bin` | `--insitu-maps` | int32 | (nœuds,) | itération de première arrivée (−1 si jamais atteinte) et du pic |
 | `insitu/insitu_kmeans_labels.bin`, `insitu_kmeans.json` | `--insitu-kmeans` | int8 / JSON | (nœuds,) | classe de chaque nœud ; `k`, `sizes`, `centroids`, `features`, `inertia` |
+| `compressed/snapshot_<it:05d>.<mode>` | `--compress` | octets bruts | (nœuds,) | f16 : binary16 ; q8 : uint8 ; q16 : uint16 |
+| `compressed/compress_snapshots.csv` | `--compress` | CSV | 1 ligne par snapshot | `iteration,time_s,min,max,lo,hi,stored_bytes,t_copy_s,t_quant_s,t_write_s` |
+| `compressed/snapshot_<it:05d>.<mode>.rle` | `--compress-rle` | octets | runs | code (1 octet en q8, 2 sinon) puis longueur (uint16) ; colonnes `packed_bytes,runs,t_rle_s` ajoutées au CSV |
+| `compressed/compress_meta.json` | `--compress` | JSON | | `mode`, `bits`, `bounds`, `rle`, `n_nodes`, `interval`, `dt` |
 | `insitu/insitu_variance_compare.csv` | `--insitu-var-compare` | CSV | 1 ligne par analyse et décalage | variances naïve / Welford / Welford + Chan, erreurs et temps |
 | `--metrics-file` | | JSON | | temps (`t_compute_s`, `t_io_s`, `t_snapshots_s`…), volumes (`*_bytes`), paramètres du run, `label` |
 
