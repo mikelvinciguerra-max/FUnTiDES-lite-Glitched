@@ -22,6 +22,7 @@
 
 #include "insitu_analysis.h"
 #include "insitu_compress.h"
+#include "insitu_pilot.h"
 #include "sem_proxy_options.h"
 
 /**
@@ -201,6 +202,8 @@ class SEMproxy
   int insitu_last_it_ = 0;
   std::unique_ptr<insitu::SismoGram> insitu_gram_;
   std::unique_ptr<compress::SnapshotCompressor> compressor_;  // --compress
+  std::unique_ptr<pilot::PilotOutputs> pilot_;                // --pilot-*
+  int iterations_done_ = 0;  // < num_sample_ after a --pilot-stop
 #ifdef USE_KOKKOS
   std::unique_ptr<insitu::NodeMaps> insitu_maps_;
 #endif

@@ -148,6 +148,24 @@ SEMproxy::SEMproxy(const SemProxyOptions& opt)
   initInsitu(opt);
   initPpm(opt);
 
+  if (opt.pilot_roi || opt.pilot_events || opt.pilot_stop != "none")
+  {
+    pilot::Options p;
+    p.roi = opt.pilot_roi;
+    p.events = opt.pilot_events;
+    p.stop = opt.pilot_stop;
+    p.threshold = opt.pilot_threshold;
+    p.arrival = opt.pilot_arrival;
+    p.jump = opt.pilot_jump;
+    p.stop_rel = opt.pilot_stop_rel;
+    p.stop_delay = opt.pilot_stop_delay;
+    p.folder = opt.pilot_folder;
+    p.interval = opt.pilot_interval > 0 ? opt.pilot_interval : opt.snap_interval;
+    pilot_ = std::make_unique<pilot::PilotOutputs>(
+        p, m_mesh->getNumberOfNodes(), static_cast<int>(rcv_coords_.size()), dt_);
+  }
+  iterations_done_ = num_sample_;
+
   if (opt.compress != "none")
   {
     compress::Options c;
@@ -333,12 +351,20 @@ void SEMproxy::run()
                            std::chrono::steady_clock::now() - tsv).count();
     }
 
+    const bool stopNow =
+        pilot_ && pilot_->step(pnGlobal, i1, indexTimeSample, pnAtReceiver);
+
     swap(i1, i2);
     auto tmp = solverData.m_i1;
     solverData.m_i1 = solverData.m_i2;
     solverData.m_i2 = tmp;
 
     totalOutputTime += std::chrono::steady_clock::now() - startOutputTime;
+    if (stopNow)
+    {
+      iterations_done_ = indexTimeSample + 1;
+      break;
+    }
   }
 
   // ---- B3 : régression t = t0 + d/c ----
@@ -376,6 +402,7 @@ void SEMproxy::run()
   if (is_sismos_) saveSismos();
   finishInsitu();
   if (compressor_) compressor_->finish();
+  if (pilot_) pilot_->finish(iterations_done_ - 1);
   // B3 : ancien printf("Wave-speed ...") supprimé
 
   if (is_statistics_)
@@ -696,14 +723,15 @@ void SEMproxy::writeMetrics()
   const double tSnap = snap_write_seconds_;
   const double tSismo = is_sismos_ ? sismo_write_seconds_ : 0.0;
   const compress::SnapshotCompressor* cz = compressor_.get();
+  const pilot::PilotOutputs* pl = pilot_.get();
   // t_io_s = file writes only, every output included
   const double tIo = tSnap + tSismo + slice_write_seconds_ +
                      statistics_write_seconds_ + ppm_write_s_ +
-                     (cz ? cz->t_write_s_ : 0.0);
+                     (cz ? cz->t_write_s_ : 0.0) + (pl ? pl->t_write_s_ : 0.0);
   // device -> host copies made before writing or analysing on the host
   const double tCopies = snap_host_copy_seconds_ + slice_host_copy_seconds_ +
                          statistics_host_copy_seconds_ +
-                         (cz ? cz->t_copy_s_ : 0.0);
+                         (cz ? cz->t_copy_s_ : 0.0) + (pl ? pl->t_copy_s_ : 0.0);
   // computations added to the simulation (insitu_copy_s_ is already counted
   // inside insitu_stats_s_)
   const double tInsitu = insitu_stats_s_ + insitu_pod_s_ + insitu_sismo_s_ +
@@ -714,7 +742,8 @@ void SEMproxy::writeMetrics()
   const double tAnalysis = slice_extract_seconds_ +
                            statistics_compute_seconds_ +
                            (tInsitu - insitu_sismo_s_) + t_speed_s_ + ppm_render_s_ +
-                           (cz ? cz->t_quant_s_ + cz->t_rle_s_ : 0.0);
+                           (cz ? cz->t_quant_s_ + cz->t_rle_s_ : 0.0) +
+                           (pl ? pl->t_reduce_s_ + pl->t_select_s_ : 0.0);
   // what no timer covers: progress prints, loop overhead, untimed diagnostics
   const double tOther =
       t_run_s_ - t_compute_s_ - t_receivers_s_ - tIo - tCopies - tAnalysis;
@@ -856,6 +885,20 @@ void SEMproxy::writeMetrics()
   m.addNum("t_compress_quant_s", cz ? cz->t_quant_s_ : 0.0);
   m.addNum("t_compress_write_s", cz ? cz->t_write_s_ : 0.0);
   m.addNum("t_compress_rle_s", cz ? cz->t_rle_s_ : 0.0);
+
+  m.addInt("iterations_done", iterations_done_);
+  m.addInt("pilot_steps", pl ? pl->steps_count_ : 0);
+  m.addInt("pilot_roi_bytes", pl ? static_cast<long long>(pl->roi_bytes_) : 0);
+  m.addInt("pilot_full_bytes", pl ? static_cast<long long>(pl->full_bytes_) : 0);
+  m.addNum("pilot_roi_ratio",
+           pl && pl->roi_bytes_ > 0 ? static_cast<double>(pl->full_bytes_) / pl->roi_bytes_ : 0.0);
+  m.addInt("pilot_events", pl ? static_cast<long long>(pl->events_count_) : 0);
+  m.addInt("pilot_event_bytes", pl ? static_cast<long long>(pl->event_bytes_) : 0);
+  m.addInt("pilot_stop_iteration", pl ? pl->stop_it_ : -1);
+  m.addNum("t_pilot_reduce_s", pl ? pl->t_reduce_s_ : 0.0);
+  m.addNum("t_pilot_select_s", pl ? pl->t_select_s_ : 0.0);
+  m.addNum("t_pilot_copy_s", pl ? pl->t_copy_s_ : 0.0);
+  m.addNum("t_pilot_write_s", pl ? pl->t_write_s_ : 0.0);
   if (cz)
   {
     // Balance: time added to the simulation vs write time saved. The write
