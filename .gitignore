@@ -266,6 +266,8 @@ sismos/
 slices/
 insitu/
 stats/
+compressed/
+reconstructed/
 logs/
 metrics/
 bench_out_*/
