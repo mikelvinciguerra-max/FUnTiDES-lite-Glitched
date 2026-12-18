@@ -18,7 +18,7 @@
 #
 # Variables: SIZES="S=40 M=70 L=100"  REPS=3  TIMEMAX=1.5  SNAP=50
 #            ANALYSE="S"  (sizes whose outputs go through the Python analyses)
-#            PYTHON=python3  KEEP=0 (1 = keep every raw output in $TMPDIR)
+#            PYTHON=python3 (else .venv/ or ~/venv/ if they have numpy)  KEEP=0 (1 = keep every raw output in $TMPDIR)
 
 QUICK=${QUICK:-0}
 if [ "${QUICK}" = 1 ]; then
@@ -72,7 +72,7 @@ if [ -z "${BIN:-}" ]; then
         esac
     fi
     echo "Noeud : $(hostname)   GPU : ${GPU_NAME:-aucun}   -> -DKokkos_ARCH_${KOKKOS_ARCH}=ON"
-    cmake .. -DUSE_KOKKOS=ON -DENABLE_CUDA=ON -DUSE_VECTOR=OFF -DKokkos_ARCH_${KOKKOS_ARCH}=ON
+    cmake .. -DCMAKE_BUILD_TYPE=Release -DUSE_KOKKOS=ON -DENABLE_CUDA=ON -DUSE_VECTOR=OFF -DKokkos_ARCH_${KOKKOS_ARCH}=ON
     make -j "${SLURM_CPUS_PER_TASK:-4}"
 
     mkdir -p "${WORK_DIR}/cudalib"
@@ -163,6 +163,10 @@ SUMMARY=${RES}/summary.tsv
 echo -e "case\tsize\trep\tstatus\twall_s\tdetail" > "${SUMMARY}"
 NPASS=0; NFAIL=0
 
+elapsed() {  # seconds since $1 (date +%s.%N); bc is not installed on the nodes
+    awk -v a="$1" -v b="$(date +%s.%N)" 'BEGIN { printf "%.3f", b - a }'
+}
+
 record() {  # record <case> <size> <rep> <PASS|FAIL> <wall> <detail>
     echo -e "$1\t$2\t$3\t$4\t$5\t$6" >> "${SUMMARY}"
     if [ "$4" = PASS ]; then NPASS=$((NPASS + 1)); else NFAIL=$((NFAIL + 1)); fi
@@ -187,7 +191,7 @@ run_case() {  # run_case <case> <size> <rep> <expected files> <options>
         --metrics-file "${json}" --metrics-csv "${RES}/all.csv" \
         --run-label "${name}:${size}" ${opts} > "${log}" 2>&1
     local rc=$?
-    local wall=$(echo "$(date +%s.%N) - ${t0}" | bc)
+    local wall=$(elapsed "${t0}")
     local missing=""
     for f in ${expect}; do [ -s "${f}" ] || missing="${missing} ${f}"; done
     if [ ${rc} -ne 0 ]; then
@@ -261,8 +265,14 @@ for rep in $(seq 1 "${REPS}"); do
 done
 
 # ---------------------------------------------------------------- post-processing
-if ! "${PYTHON}" -c "import numpy, matplotlib" 2>/dev/null; then
-    echo "ATTENTION : ${PYTHON} sans numpy/matplotlib, analyses Python sautées"
+for p in "${PYTHON}" "${SRC_DIR}/.venv/bin/python" "${SRC_DIR}/venv/bin/python" "${HOME}/venv/bin/python" "${HOME}/.venv/bin/python"; do
+    if [ -x "$(command -v "${p}")" ] && "${p}" -c "import numpy, matplotlib" 2>/dev/null; then PYTHON=${p}; break; fi
+done
+if "${PYTHON}" -c "import numpy, matplotlib" 2>/dev/null; then
+    echo "Python : ${PYTHON}"
+else
+    echo "ATTENTION : aucun python avec numpy/matplotlib (PYTHON=${PYTHON}), analyses Python sautées."
+    echo "            Créer un venv : python3 -m venv ~/venv && ~/venv/bin/pip install -r requirements.txt"
     ANALYSE=""
 fi
 
@@ -272,7 +282,7 @@ py() {  # py <label> <size> <script> <args...>: runs and times one analysis scri
     local t0=$(date +%s.%N)
     "${PYTHON}" "$@" > "${log}" 2>&1
     local rc=$?
-    local wall=$(echo "$(date +%s.%N) - ${t0}" | bc)
+    local wall=$(elapsed "${t0}")
     if [ ${rc} -eq 0 ]; then record "py_${label}" "${size}" 1 PASS "${wall}" ""
     else record "py_${label}" "${size}" 1 FAIL "${wall}" "see logs/py_${label}__${size}.log"; fi
 }
