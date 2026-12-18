@@ -251,7 +251,9 @@ void SEMproxy::run()
     }
 
     if (ppm_ && indexTimeSample % ppm_interval_ == 0) {
+      auto t0 = std::chrono::steady_clock::now();
       savePPM(indexTimeSample);
+      t_ppm_s_ += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     }
 
     // ---- Pression aux récepteurs ----
@@ -692,7 +694,7 @@ void SEMproxy::writeMetrics()
                            (tInsitu - insitu_sismo_s_) + t_speed_s_;
   // what no timer covers: progress prints, loop overhead, untimed diagnostics
   const double tOther =
-      t_run_s_ - t_compute_s_ - t_receivers_s_ - tIo - tCopies - tAnalysis;
+      t_run_s_ - t_compute_s_ - t_receivers_s_ - tIo - tCopies - tAnalysis - t_ppm_s_;
   const unsigned long long nodesBytes =
       is_snapshots_
           ? static_cast<unsigned long long>(m_mesh->getNumberOfNodes()) * 3 *
@@ -796,6 +798,8 @@ void SEMproxy::writeMetrics()
                             slice_write_seconds_);
   m.addInt("slice_full_equiv_bytes",
            static_cast<long long>(slice_count_) * m_mesh->getNumberOfNodes() * static_cast<long long>(sizeof(float)));
+  m.addNum("t_ppm_s", t_ppm_s_);
+  m.addNum("t_ppm_init", t_ppm_init_);
 
   m.addInt("insitu_stats", insitu_stats_on_ ? 1 : 0);
   m.addInt("insitu_sismo_svd", insitu_svd_on_ ? 1 : 0);
@@ -1417,6 +1421,7 @@ void SEMproxy::saveSlice(int indexTimeSample)
 void SEMproxy::initPpm(const SemProxyOptions& opt) {
   ppm_ = opt.ppm;
   if (!ppm_) return;
+  const auto tInit0 = std::chrono::steady_clock::now();
   ppm_interval_ = opt.ppm_interval > 0 ? opt.ppm_interval : 10;
   ppm_format_ = opt.ppm_format;
   ppm_width_ = opt.ppm_width;
@@ -1433,19 +1438,47 @@ void SEMproxy::initPpm(const SemProxyOptions& opt) {
     const double d = std::fabs(z - target);
     if (d < bestDist) { bestDist = d; best = z; }
   }
-
   const int W = ppm_width_;
   const int H = ppm_height_;
+  std::vector<int> plan;
   for (int n = 0; n < nbNodes; n++) {
     const double z = std::round(m_mesh->nodeCoord(n, 2) * 1000.0) / 1000.0;
-    if (z != best) continue;
-    const float x = m_mesh->nodeCoord(n, 0);
-    const float y = m_mesh->nodeCoord(n, 1);
-    const int i = std::lround(x / domain_size_[0] * (W - 1));
-    const int j = std::lround(y / domain_size_[1] * (H - 1));
-    if (i < 0 || i >= W || j < 0 || j >= H) continue;
-    ppm_nodes_[(H - 1 - j) * W + i] = n;
+    if (z == best) plan.push_back(n);
   }
+
+  auto key = [](double v) { return std::lround(v * 1000.0); };
+  std::vector<double> xs, ys;
+  std::map<std::pair<long, long>, int> nodeAt;
+  for (int n : plan) {
+    const double x = m_mesh->nodeCoord(n, 0);
+    const double y = m_mesh->nodeCoord(n, 1);
+    xs.push_back(x);
+    ys.push_back(y);
+    nodeAt[{key(x), key(y)}] = n;
+  }
+  auto same = [&](double a, double b) { return key(a) == key(b); };
+  std::sort(xs.begin(), xs.end());
+  xs.erase(std::unique(xs.begin(), xs.end(), same), xs.end());
+  std::sort(ys.begin(), ys.end());
+  ys.erase(std::unique(ys.begin(), ys.end(), same), ys.end());
+
+  auto nearest = [](const std::vector<double>& s, double v) {
+    auto it = std::lower_bound(s.begin(), s.end(), v);
+    if (it == s.begin()) return *it;
+    if (it == s.end()) return s.back();
+    return (v - *(it - 1) <= *it - v) ? *(it - 1) : *it;
+  };
+
+  for (int j = 0; j < H; j++) {
+    for (int i = 0; i < W; i++) {
+      const double px = (W > 1) ? i * domain_size_[0] / (W - 1) : 0.0;
+      const double py = (H > 1) ? j * domain_size_[1] / (H - 1) : 0.0;
+      const double nx = nearest(xs, px);
+      const double ny = nearest(ys, py);
+      ppm_nodes_[(H - 1 - j) * W + i] = nodeAt.at({key(nx), key(ny)});
+    }
+  }
+  t_ppm_init_ = std::chrono::duration<double>(std::chrono::steady_clock::now() - tInit0).count();
   std::cout << "PPM enabled: " << W << "x" << H << " every " << ppm_interval_
             << " iterations, plane z = " << best << " -> " << ppm_folder_ << std::endl;
 }

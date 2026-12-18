@@ -238,6 +238,9 @@ class SEMproxy
   float timemax_;
   int num_sample_;
 
+  double t_ppm_s_ = 0.0;
+  double t_ppm_init_ = 0.0;
+
   const int myNumberOfRHS = 1;
   const float f0 = 5.;
   const int sourceOrder = 2;
