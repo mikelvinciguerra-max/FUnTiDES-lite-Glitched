@@ -271,6 +271,10 @@ class SEMproxy
   int ppm_height_ = 0;
   std::string ppm_folder_ = "ppm";
   std::vector<int> ppm_nodes_;
+  int ppm_files_ = 0;
+  unsigned long long ppm_bytes_ = 0;
+  double ppm_render_s_ = 0.0;  // in t_analysis_s
+  double ppm_write_s_ = 0.0;   // in t_io_s
 
   void init_source();
   

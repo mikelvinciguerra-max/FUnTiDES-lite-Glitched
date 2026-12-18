@@ -264,9 +264,11 @@ void SEMproxy::run()
       insituField(indexTimeSample);
     }
 
-    if (ppm_ && indexTimeSample % ppm_interval_ == 0) {
+    if (ppm_ && indexTimeSample % ppm_interval_ == 0)
+    {
       savePPM(indexTimeSample);
-      
+    }
+
     if (compressor_ && indexTimeSample % compressor_->interval() == 0)
     {
       compressor_->step(pnGlobal, i1, indexTimeSample);
@@ -696,7 +698,8 @@ void SEMproxy::writeMetrics()
   const compress::SnapshotCompressor* cz = compressor_.get();
   // t_io_s = file writes only, every output included
   const double tIo = tSnap + tSismo + slice_write_seconds_ +
-                     statistics_write_seconds_ + (cz ? cz->t_write_s_ : 0.0);
+                     statistics_write_seconds_ + ppm_write_s_ +
+                     (cz ? cz->t_write_s_ : 0.0);
   // device -> host copies made before writing or analysing on the host
   const double tCopies = snap_host_copy_seconds_ + slice_host_copy_seconds_ +
                          statistics_host_copy_seconds_ +
@@ -710,7 +713,7 @@ void SEMproxy::writeMetrics()
   // part of t_receivers_s_: leave it out here to avoid counting it twice
   const double tAnalysis = slice_extract_seconds_ +
                            statistics_compute_seconds_ +
-                           (tInsitu - insitu_sismo_s_) + t_speed_s_ +
+                           (tInsitu - insitu_sismo_s_) + t_speed_s_ + ppm_render_s_ +
                            (cz ? cz->t_quant_s_ + cz->t_rle_s_ : 0.0);
   // what no timer covers: progress prints, loop overhead, untimed diagnostics
   const double tOther =
@@ -837,6 +840,12 @@ void SEMproxy::writeMetrics()
   m.addNum("t_insitu_kmeans_s", insitu_kmeans_s_);
   m.addNum("t_insitu_svd_s", insitu_svd_s_);
   m.addNum("t_insitu_total_s", tInsitu);
+
+  m.addStr("ppm_format", ppm_ ? ppm_format_ : "");
+  m.addInt("ppm_files", ppm_files_);
+  m.addInt("ppm_bytes", static_cast<long long>(ppm_bytes_));
+  m.addNum("t_ppm_render_s", ppm_render_s_);
+  m.addNum("t_ppm_write_s", ppm_write_s_);
 
   m.addStr("compress", cz ? compress::modeName(cz->mode_) : "none");
   m.addInt("compress_files", cz ? cz->files_ : 0);
@@ -1501,6 +1510,7 @@ void SEMproxy::savePPM(int indexTimeSample) {
 #ifdef USE_KOKKOS
   Kokkos::fence();
 #endif
+  const auto renderStart = std::chrono::steady_clock::now();
   const int W = ppm_width_;
   const int H = ppm_height_;
 
@@ -1519,6 +1529,10 @@ void SEMproxy::savePPM(int indexTimeSample) {
     img[3 * p] = r; img[3 * p + 1] = g; img[3 * p + 2] = b;
   }
 
+  ppm_render_s_ += std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - renderStart).count();
+
+  const auto writeStart = std::chrono::steady_clock::now();
   char name[256];
   std::snprintf(name, sizeof(name), "%s/ppm_%05d.ppm", ppm_folder_.c_str(), indexTimeSample);
   if (ppm_format_ == "P3") {
@@ -1531,6 +1545,10 @@ void SEMproxy::savePPM(int indexTimeSample) {
     f << "P6\n" << W << " " << H << "\n255\n";
     f.write(reinterpret_cast<const char*>(img.data()), img.size());
   }
+  ppm_write_s_ += std::chrono::duration<double>(
+      std::chrono::steady_clock::now() - writeStart).count();
+  ppm_files_++;
+  ppm_bytes_ += std::filesystem::file_size(name);
 }
 
 void SEMproxy::colorMap(float v, int& r, int& g, int& b) {
